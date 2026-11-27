@@ -1,64 +1,51 @@
-/*
+`timescale 1ns / 1ps
 
-fifo implementation
-
-using a shifter based approach where pushes shift values to a deeper register
-this probably consumes more power than a pointer based approach
-control signals coming from control unit determine whether a push or pop occurs on this cycle
-
-using the terms push and pop confused me and i made a stack at first
-
-*/
-
+// Four-word, 32-bit FIFO. Both storage and reset are synchronous.
+// Writes while full and reads while empty are ignored independently.
 module fifo (
-    input wire clk,
-    input wire rst_n,
-
-    input wire [31:0] in,
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire [31:0] in,
     output wire [31:0] out,
-
-    output wire empty, full,
-    input wire push, pop
+    output wire        empty,
+    output wire        full,
+    input  wire        push,
+    input  wire        pop
 );
+    logic [31:0] data [0:3];
+    logic [2:0] size;
+    wire do_push = push && !full;
+    wire do_pop  = pop && !empty;
 
-    reg [3:0][31:0] data;
-    reg [2:0] size; // keep track of how many elements are stored in FIFO
+    assign empty = (size == 3'd0);
+    assign full  = (size == 3'd4);
+    assign out   = data[0];
 
-
-    assign empty = (size == 0);
-    assign full = (size == 4);
-    assign out = data[0];
-
-    // this fifo is synchronous and the reset is too
-    always @ (posedge clk) begin
-
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
-            size <= 0;
+            size <= 3'd0;
+            for (int i = 0; i < 4; i = i + 1)
+                data[i] <= 32'd0;
         end else begin
-            // push     
-            if (!full && push && !pop) begin
-                data[size] <= in;
-                size <= size + 1;
+            // A consumer samples the old head on this same clock edge.
+            if (do_pop) begin
+                for (int i = 0; i < 3; i = i + 1)
+                    data[i] <= data[i + 1];
             end
 
-            // pop
-            // need to see if pop can latch the value of out before it is shifted out...
-            if (!empty && pop && !push) begin
-               data [0] <= data [1];
-               data [1] <= data [2];
-               data [2] <= data [3];
-               size <= size - 1;
+            // When both operations succeed, append after removing the head.
+            if (do_push) begin
+                if (do_pop)
+                    data[size - 3'd1] <= in;
+                else
+                    data[size] <= in;
             end
 
-            if (!empty && push && pop) begin
-                // size doesn't change
-                for (int i = 1; i < size; i++) begin
-                    data [i - 1] <= data [i];
-                end
-                data [size - 1] <= in;
-            end
+            case ({do_push, do_pop})
+                2'b10: size <= size + 3'd1;
+                2'b01: size <= size - 3'd1;
+                default: ;
+            endcase
         end
     end
-    
-
 endmodule
